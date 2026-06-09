@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="血糖助手">
+    <title>糖尿病健康管理助手</title>
+    <style>
+        /* 样式表：让它看起来像原生 APP */
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background-color: #f4f4f9; margin: 0; padding: 20px; color: #333; }
+        h1 { font-size: 24px; text-align: center; color: #2c3e50; margin-top: 30px; }
+        h2 { font-size: 18px; color: #7f8c8d; }
+        .section { background: white; border-radius: 15px; padding: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        .btn-group { display: flex; gap: 10px; flex-wrap: wrap; }
+        button { flex: 1; padding: 12px; border: none; border-radius: 10px; font-size: 16px; cursor: pointer; transition: background 0.2s; -webkit-tap-highlight-color: transparent; }
+        .btn-log { background-color: #3498db; color: white; }
+        .btn-food { background-color: #2ecc71; color: white; }
+        .btn-clear { background-color: #e74c3c; color: white; margin-top: 10px; }
+        .input-group { margin-top: 15px; display: none; }
+        input[type="number"] { width: 100%; padding: 12px; border: 1px solid #ddd; border-radius: 10px; box-sizing: border-box; font-size: 16px; margin-bottom: 10px; }
+        #history-list { list-style: none; padding: 0; max-height: 200px; overflow-y: auto; }
+        #history-list li { padding: 10px; border-bottom: 1px solid #eee; font-size: 14px; display: flex; justify-content: space-between; }
+        #food-photo-preview { max-width: 100%; border-radius: 10px; display: none; margin-top: 10px; }
+        #ai-food-result { display: none; margin-top: 10px; padding: 10px; border-radius: 10px; background-color: #e8f8f5; color: #16a085; font-size: 14px; }
+        .safe { color: #2ecc71; font-weight: bold; }
+        .unsafe { color: #e74c3c; font-weight: bold; }
+        #medical-disclaimer { font-size: 12px; color: #95a5a6; text-align: center; margin-top: 30px; }
+    </style>
+</head>
+<body>
+
+<h1>血糖助手 (自用版)</h1>
+
+<div class="section">
+    <h2>1. 血糖测量记录</h2>
+    <div class="btn-group">
+        <button class="btn-log" onclick="toggleInput('glucose-input-group')">记录血糖</button>
+    </div>
+    
+    <div id="glucose-input-group" class="input-group">
+        <input type="number" id="glucose-mgdl" placeholder="输入血糖值 (mg/dl)" inputmode="numeric">
+        <button class="btn-log" onclick="logGlucose()">提交</button>
+        <div id="conversion-result" style="margin-top:10px; font-size:14px;"></div>
+    </div>
+
+    <h3 style="margin-top:20px; font-size:16px;">最近记录 (最新在顶部)</h3>
+    <ul id="history-list"></ul>
+    <button class="btn-clear" style="width:auto; font-size:12px; padding:8px;" onclick="clearData()">清空数据</button>
+</div>
+
+<div class="section">
+    <h2>2. 食物检测</h2>
+    <div class="btn-group">
+        <button class="btn-food" onclick="takeFoodPhoto()">拍照上传食物</button>
+    </div>
+    <input type="file" id="food-photo-input" accept="image/*" capture="camera" style="display:none;" onchange="handleFoodPhoto(this)">
+    
+    <img id="food-photo-preview" src="#" alt="食物预览">
+    <div id="ai-food-result"></div>
+</div>
+
+<div class="section">
+    <h2>3. 简易监控报告</h2>
+    <div id="report-summary" style="font-size:14px; line-height:1.6;">
+        </div>
+</div>
+
+<div id="medical-disclaimer">
+    ⚠️ 免责声明：本工具所载信息仅供参考，绝不构成医学诊断或治疗建议。请务必咨询您的医生。
+</div>
+
+<script>
+    // --- 基础配置 ---
+    const STORAGE_KEY = 'diabetes_helper_data_v1';
+    
+    // 初始化，加载本地数据
+    let appData = JSON.parse(localStorage.getItem(STORAGE_KEY)) || { glucoseLogs: [] };
+    updateHistoryList();
+    generateReport();
+
+    // 通用：显示/隐藏输入区域
+    function toggleInput(id) {
+        const group = document.getElementById(id);
+        group.style.display = (group.style.display === 'block') ? 'none' : 'block';
+    }
+
+    // --- 1. 血糖记录逻辑 ---
+    function logGlucose() {
+        const mgdlInput = document.getElementById('glucose-mgdl');
+        const mgdl = parseFloat(mgdlInput.value);
+
+        if (!mgdl || mgdl <= 0) { alert('请输入有效的血糖数值'); return; }
+
+        const mmoll = (mgdl / 18).toFixed(2); // 单位转换
+        const now = new Date();
+        const timeString = `${now.getMonth()+1}月${now.getDate()}日 ${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+        // 保存数据
+        appData.glucoseLogs.unshift({
+            time: timeString,
+            mgdl: mgdl,
+            mmoll: mmoll,
+            timestamp: now.getTime()
+        });
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
+
+        // 更新界面
+        mgdlInput.value = '';
+        toggleInput('glucose-input-group');
+        document.getElementById('conversion-result').innerText = `转换结果: ${mmoll} mmol/L`;
+        updateHistoryList();
+        generateReport();
+    }
+
+    function updateHistoryList() {
+        const list = document.getElementById('history-list');
+        list.innerHTML = '';
+        appData.glucoseLogs.slice(0, 10).forEach(log => { // 仅显示最近10条
+            const li = document.createElement('li');
+            li.innerHTML = `<span>${log.time}</span> <span>${log.mgdl} mg/dl <b>(${log.mmoll} mmol/L)</b></span>`;
+            list.appendChild(li);
+        });
+    }
+
+    // --- 2. 食物检测逻辑 ---
+    function takeFoodPhoto() {
+        document.getElementById('food-photo-input').click();
+    }
+
+    function handleFoodPhoto(input) {
+        const file = input.files[0];
+        if (file) {
+            // 1. 显示预览图
+            const reader = new FileReader();
+            const preview = document.getElementById('food-photo-preview');
+            reader.onload = function(e) {
+                preview.src = e.target.result;
+                preview.style.display = 'block';
+            }
+            reader.readAsDataURL(file);
+
+            // 2. 模拟 AI 识别 (真正实现需要调用复杂的 AI API)
+            const resultDiv = document.getElementById('ai-food-result');
+            resultDiv.style.display = 'block';
+            resultDiv.innerHTML = '<i>正在进行 AI 分析 (此为演示)...</i>';
+
+            setTimeout(() => {
+                // 用于演示的假数据
+                const mockResults = [
+                    { food: '绿叶蔬菜沙拉', canEat: true, advice: '富含纤维，推荐食用。注意酱料。' },
+                    { food: '白米饭', canEat: false, advice: '高GI食物，易引起血糖大幅波动。请咨询医生控制摄入量。' },
+                    { food: '清蒸鱼', canEat: true, advice: '优质蛋白质，推荐食用。' },
+                    { food: '奶茶', canEat: false, advice: '高糖高热量，应避免食用。' }
+                ];
+                // 随机选择一个作为演示结果
+                const finalResult = mockResults[Math.floor(Math.random() * mockResults.length)];
+                
+                resultDiv.innerHTML = `
+                    系统判别：<b>${finalResult.food}</b><br>
+                    建议：${finalResult.canEat ? '<span class="safe">可以吃</span>' : '<span class="unsafe">慎重食用/不建议</span>'}<br>
+                    说明：${finalResult.advice}<br>
+                    <small><i>(AI 识别需要复杂的 API 接入，此功能为极简演示)</i></small>
+                `;
+            }, 1500); // 模拟 1.5 秒的网络/处理延迟
+        }
+    }
+
+    // --- 3. 健康报告逻辑 ---
+    function generateReport() {
+        const reportSummary = document.getElementById('report-summary');
+        const logs = appData.glucoseLogs;
+
+        if (logs.length < 3) {
+            reportSummary.innerText = '记录至少3次血糖数据后，系统将为您生成简易报告和通用建议。';
+            return;
+        }
+
+        // 基础统计
+        const totalMmoll = logs.reduce((sum, log) => sum + parseFloat(log.mmoll), 0);
+        const avgMmoll = (totalMmoll / logs.length).toFixed(2);
+        const maxLog = logs.reduce((max, log) => parseFloat(log.mmoll) > parseFloat(max.mmoll) ? log : max, logs[0]);
+        const minLog = logs.reduce((min, log) => parseFloat(log.mmoll) < parseFloat(min.mmoll) ? log : min, logs[0]);
+
+        // 通用健康建议（根据常识生成的 AI 通用建议，绝非医疗处方）
+        let healthAdvice = '';
+        if (avgMmoll > 7.0) {
+            healthAdvice = '您的近期平均血糖偏高。请注意是否保持了低GI饮食、规律运动，并务必与您的医生联系以评估治疗方案。';
+        } else if (avgMmoll < 4.0) {
+            healthAdvice = '您的近期平均血糖偏低。请注意警惕低血糖风险，保持饮食规律，随时准备含糖食物。';
+        } else {
+            healthAdvice = '您的近期平均血糖在参考范围内（由于自用并未区分餐前/餐后，此范围仅供参考）。请继续保持健康的饮食和生活习惯。';
+        }
+
+        reportSummary.innerHTML = `
+            <b>报告汇总 (${logs.length} 条记录):</b><br>
+            • 近期平均：<b>${avgMmoll} mmol/L</b><br>
+            • 最高记录：${maxLog.mmoll} mmol/L (${maxLog.time})<br>
+            • 最低记录：${minLog.mmoll} mmol/L (${minLog.time})<br>
+            <br>
+            <b>AI 通用建议 (非医疗建议):</b><br>
+            <div style="background-color: #fbfcfc; padding: 10px; border-radius: 8px; border-left: 4px solid #3498db;">${healthAdvice}</div>
+            <small><i>趋势图表需要引入绘图库，此极简版采用数据统计展现。</i></small>
+        `;
+    }
+
+    // 通用：清空数据
+    function clearData() {
+        if(confirm('确定要清空所有记录的数据吗？此操作无法撤销。')){
+            localStorage.removeItem(STORAGE_KEY);
+            appData = { glucoseLogs: [] };
+            updateHistoryList();
+            generateReport();
+            document.getElementById('conversion-result').innerText = '';
+        }
+    }
+</script>
+
+</body>
+</html>
